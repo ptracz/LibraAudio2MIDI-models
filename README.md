@@ -1,17 +1,24 @@
-# Libra Audio to MIDI — separation model artifacts (ONNX)
+# Libra Audio to MIDI — model artifacts (ONNX)
 
-ONNX conversions of the **Open-Unmix (UMX)** source-separation weights,
-downloaded by the [Libra Audio to MIDI](https://github.com/ptracz/LibraAudio2MIDI)
-desktop app for source separation in its high-quality mode.
+ONNX model binaries downloaded by the
+[Libra Audio to MIDI](https://github.com/ptracz/LibraAudio2MIDI) desktop app:
 
-These are **derivative artifacts**: the upstream deposits provide PyTorch
-`.pth` checkpoints, while the app runs them with `onnxruntime-node`, which
-requires ONNX graphs. The conversion tooling lives in the app repository under
-`scripts/models/` (see `scripts/models/README.md` there). This repository
-hosts the binaries as GitHub Releases; the app pins every file by size and
-sha256 and re-verifies each download before use.
+| Release | Preset | Purpose | License of these files |
+|---|---|---|---|
+| `umx-onnx-v1.0.0` | `umxhq`, `umxl` | source separation (high-quality mode) | MIT / CC BY-NC-SA 4.0 (as upstream) |
+| `clap-onnx-v1.0.0` | `clap` | zero-shot instrument-role classification of stems | Apache-2.0 (as upstream) |
 
-## What is here
+These are **derivative artifacts**. The UMX binaries are ONNX conversions of
+upstream PyTorch `.pth` checkpoints, produced by the tooling in the app
+repository under `scripts/models/` (see `scripts/models/README.md` there).
+The CLAP binary is a verbatim copy of a third-party ONNX port — no local
+conversion was performed (see its section below). This repository hosts the
+binaries as GitHub Releases; the app pins every file by size and sha256 and
+re-verifies each download before use.
+
+## Separation models (UMX)
+
+### What is here
 
 | Preset | Files | Total | License of these files |
 |---|---|---|---|
@@ -26,7 +33,7 @@ bass / other) from the mixture's magnitude spectrogram:
 - STFT contract: n_fft 4096, hop 1024, periodic Hann window, centered,
   `normalized=False`, 44.1 kHz; ONNX opset 17, single file, dynamic frame axis
 
-## Provenance (original weights)
+### Provenance (original weights)
 
 Upstream project: **Open-Unmix-Pytorch** — Fabian-Robert Stöter and Antoine
 Liutkus (Univ. Grenoble Alpes, Inria), SIGSEP community.
@@ -43,7 +50,7 @@ Liutkus (Univ. Grenoble Alpes, Inria), SIGSEP community.
 The `.pth` source files were MD5-verified against the hashes documented in the
 app repository's `scripts/models/README.md` before conversion.
 
-## Derivation
+### Derivation
 
 Converted 2026-12-24 from the verified deposits with
 `scripts/models/convert_umx_onnx.py` (app repository), torch 2.16.0+cpu /
@@ -54,30 +61,77 @@ plus an end-to-end separation contract check (round-trip error ~2.4e-07,
 zero-input → zero-output, pairwise-distinct stems, band-energy sanity). Full
 tables: `scripts/models/README.md` in the app repository.
 
+## CLAP audio encoder (role refinement)
+
+### What is here
+
+| Preset | File | Size | License of this file |
+|---|---|---|---|
+| `clap` | `audio_model_quantized.onnx` | 34,301,667 B (~34 MB) | Apache-2.0 (as upstream) |
+
+The app's high-quality mode uses this encoder for zero-shot classification of
+the instrument role of separated stems (vocals / drums / bass / guitar /
+piano / strings / synth): each stem window is embedded by the audio encoder
+and compared against per-role text-prompt embeddings that were precomputed
+offline. This refines the heuristic classifier for ambiguous stems; a stem
+whose best role scores below a confidence floor keeps its heuristic role.
+
+Model contract (as consumed by the app):
+
+- input `input_features`: float32 `(1, 1, 1001, 64)` — log-mel spectrogram of
+  a 10 s / 48 kHz window: 64 mel bins spanning 50 Hz–14 kHz, hop 480,
+  n_fft 1024, periodic Hann window, 10·log10 magnitude with a −100 dB floor.
+  Computed in-app (`packages/engine/src/clapFrontend.ts`), reproducing CLAP's
+  `ClapFeatureExtractor` (numerically validated against the transformers.js
+  implementation, max abs diff ~7.6e-6).
+- output `audio_embeds`: float32 `(1, 512)` — audio embedding, **not**
+  L2-normalized in the graph; the app normalizes at runtime.
+
+### Provenance
+
+- Original model: **CLAP** — `laion/clap-htsat-unfused` (LAION AI), the
+  HTS-AT audio tower + ROBERTa text tower variant, license **Apache-2.0**:
+  <https://huggingface.co/laion/clap-htsat-unfused>
+- ONNX conversion: **Xenova/clap-htsat-unfused** (transformers.js community
+  port), file `onnx/audio_model_quantized.onnx`:
+  <https://huggingface.co/Xenova/clap-htsat-unfused/resolve/main/onnx/audio_model_quantized.onnx>
+- Downloaded verbatim on 2026-12-26 — no local re-conversion,
+  re-quantization or patching. The shipped bytes are Xenova's quantized
+  artifact unmodified; the sha256 below pins exactly what was downloaded.
+
+The ~500 MB text encoder is deliberately **not** shipped: the app scores
+stems against prompt embeddings computed offline from the same upstream text
+tower (app repository: `scripts/models/generate-clap-prompt-bank.mjs`,
+template `"This is a sound of {}."`, 7 roles / 16 prompts), bundled as a
+generated TypeScript file with a provenance header.
+
 ## Licenses of these files
 
-The conversions are derivatives of the deposits and carry **the same licenses
-as the originals**:
+The artifacts are derivatives (UMX) or verbatim copies (CLAP) and carry
+**the same licenses as the originals**:
 
 - `umxhq-*.onnx` — **MIT**, per `LICENSE-MIT.txt`.
 - `umxl-*.onnx` — **CC BY-NC-SA 4.0**, per `LICENSE-CC-BY-NC-SA-4.0.txt`:
   attribution and share-alike apply, and use is **non-commercial only**. The
   consuming app is a private, non-commercial tool, and its in-app consent
   dialog states the licensing before any download starts.
+- `audio_model_quantized.onnx` — **Apache-2.0**, per
+  [`LICENSE-APACHE-2.0.txt`](LICENSE-APACHE-2.0.txt).
 
 This is an unofficial redistribution for interoperability; it is not
-affiliated with or endorsed by Inria or the SIGSEP community.
+affiliated with or endorsed by Inria, the SIGSEP community, LAION AI or
+Hugging Face.
 
 ## Integrity
 
-[`SHA256SUMS.txt`](SHA256SUMS.txt) lists the sha256 hash and size of every
-file. The app's manifest pins the same hashes and verifies every download
-(streaming sha256 + exact size) before publishing it into its cache — a
-mismatched or truncated file is never used.
+[`SHA256SUMS.txt`](SHA256SUMS.txt) lists the sha256 hash of every file. The
+app's manifest pins the same hashes and verifies every download (streaming
+sha256 + exact size) before publishing it into its cache — a mismatched or
+truncated file is never used.
 
 Verify locally:
 
 ```bash
-sha256sum umxhq-vocals.onnx        # Linux/macOS
-certutil -hashfile umxhq-vocals.onnx SHA256   # Windows
+sha256sum umxhq-vocals.onnx audio_model_quantized.onnx   # Linux/macOS
+certutil -hashfile audio_model_quantized.onnx SHA256      # Windows
 ```
