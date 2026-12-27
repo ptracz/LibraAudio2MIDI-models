@@ -7,14 +7,15 @@ ONNX model binaries downloaded by the
 |---|---|---|---|
 | `umx-onnx-v1.0.0` | `umxhq`, `umxl` | source separation (high-quality mode) | MIT / CC BY-NC-SA 4.0 (as upstream) |
 | `clap-onnx-v1.0.0` | `clap` | zero-shot instrument-role classification of stems | Apache-2.0 (as upstream) |
+| `htdemucs-onnx-v1.0.0` | `htdemucs_6s` | six-stem source separation (drums, bass, other, vocals, guitar, piano) | **research-only** (Meta AI Research weights — see its section below) |
 
 These are **derivative artifacts**. The UMX binaries are ONNX conversions of
 upstream PyTorch `.pth` checkpoints, produced by the tooling in the app
 repository under `scripts/models/` (see `scripts/models/README.md` there).
-The CLAP binary is a verbatim copy of a third-party ONNX port — no local
-conversion was performed (see its section below). This repository hosts the
-binaries as GitHub Releases; the app pins every file by size and sha256 and
-re-verifies each download before use.
+The CLAP and htdemucs binaries are verbatim copies of third-party ONNX
+exports — no local conversion was performed (see their sections below). This
+repository hosts the binaries as GitHub Releases; the app pins every file by
+size and sha256 and re-verifies each download before use.
 
 ## Separation models (UMX)
 
@@ -105,10 +106,59 @@ tower (app repository: `scripts/models/generate-clap-prompt-bank.mjs`,
 template `"This is a sound of {}."`, 7 roles / 16 prompts), bundled as a
 generated TypeScript file with a provenance header.
 
+## htdemucs 6s separation (six stems)
+
+### What is here
+
+| Preset | File | Size | Terms of these weights |
+|---|---|---|---|
+| `htdemucs_6s` | `htdemucs_6s.onnx` | 114,562,080 B (~110 MB) | **research-only** (no open license — see below) |
+
+One waveform-to-waveform graph producing all six stems (drums, bass, other,
+vocals, guitar, piano) of a 44.1 kHz mix:
+
+- input `input`: float32 `(1, 2, 343980)` — the audio window, **channel-major**
+  (all L, then all R), fixed 7.8 s window
+- input `x`: float32 `(1, 4, 2048, 336)` — the mix spectrogram in demucs
+  `_spec` convention (n_fft 4096, hop 1024, periodic Hann, `normalized=True`
+  → ÷64 domain, Nyquist bin dropped, cac planes), computed in-app
+  (`packages/engine/src/demucsSpec.ts`)
+- output `output`: float32 `(1, 6, 4, 2048, 336)` — internal per-stem
+  spectrograms; output `add_67`: float32 `(1, 6, 2, 343980)` — per-stem
+  time-domain branch. Each stem = `add_67` + inverse STFT of `output`
+  (computed in-app); longer files are processed in overlapping windows.
+
+### Provenance
+
+- Original model: **htdemucs_6s** — Hybrid Transformer demucs v4 six-stem bag,
+  Meta AI Research. Upstream code (MIT):
+  <https://github.com/facebookresearch/demucs>
+- The **weights are not covered by the upstream MIT license.** Maintainer
+  statement ([facebookresearch/demucs issue #327](https://github.com/facebookresearch/demucs/issues/327)):
+  *"The model weights are not covered by the MIT license, and are provided
+  only for scientific purposes."* No open-source license has ever been
+  granted for them.
+- ONNX export: **Kani95/htdemucs-6s-ort** (Hugging Face), file
+  `htdemucs_6s.onnx`, opset 18:
+  <https://huggingface.co/Kani95/htdemucs-6s-ort>
+  The export repo's own card is marked Apache-2.0, but an export cannot grant
+  rights to weights the upstream never licensed — the research-only terms of
+  the underlying Meta weights govern this file.
+- Downloaded 2026-12-26 and verified byte-identical to the sha256 below. The
+  app validated its stems end-to-end against the official demucs 4.1.0
+  reference output (max abs diff 4.7e-5).
+
+### License warning
+
+Use of these weights is restricted to **scientific/research purposes**. The
+consuming app is a private, non-commercial tool, and its consent dialog shows
+this warning before any download starts. Any commercial use would require a
+separate license from Meta — none exists publicly.
+
 ## Licenses of these files
 
-The artifacts are derivatives (UMX) or verbatim copies (CLAP) and carry
-**the same licenses as the originals**:
+The artifacts are derivatives (UMX) or verbatim copies (CLAP, htdemucs) and
+carry **the same terms as the originals**:
 
 - `umxhq-*.onnx` — **MIT**, per `LICENSE-MIT.txt`.
 - `umxl-*.onnx` — **CC BY-NC-SA 4.0**, per `LICENSE-CC-BY-NC-SA-4.0.txt`:
@@ -117,10 +167,14 @@ The artifacts are derivatives (UMX) or verbatim copies (CLAP) and carry
   dialog states the licensing before any download starts.
 - `audio_model_quantized.onnx` — **Apache-2.0**, per
   [`LICENSE-APACHE-2.0.txt`](LICENSE-APACHE-2.0.txt).
+- `htdemucs_6s.onnx` — **research-only, no open license** (Meta AI Research
+  weights; see the section above). There is no license text to attach because
+  no license was granted; the warning above and the app's consent dialog are
+  the governing terms.
 
 This is an unofficial redistribution for interoperability; it is not
-affiliated with or endorsed by Inria, the SIGSEP community, LAION AI or
-Hugging Face.
+affiliated with or endorsed by Inria, the SIGSEP community, LAION AI,
+Meta AI Research or Hugging Face.
 
 ## Integrity
 
